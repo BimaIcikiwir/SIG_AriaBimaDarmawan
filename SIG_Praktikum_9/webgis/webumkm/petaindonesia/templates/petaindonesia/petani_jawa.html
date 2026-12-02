@@ -1,0 +1,167 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Peta Statistik Petani Pulau Jawa</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px system-ui, sans-serif; color: #19332a; }
+header { background: #18583b; color: white; padding: 12px 20px; display: flex; gap: 12px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+h1 { font-size: 18px; margin: 0; }
+header small { display: block; margin-top: 4px; }
+select { padding: 8px; border-radius: 6px; border: none; font: inherit; }
+body { height: 100vh; display: flex; flex-direction: column; }
+#map { flex: 1; min-height: 300px; }
+.info, .legend { padding: 12px; background: white; border-radius: 6px; box-shadow: 0 1px 8px #0003; max-width: 280px; }
+.info h3, .legend h4 { margin: 0 0 8px; }
+.info dl { margin: 0; }
+.info dt { color: #53645a; font-size: 12px; margin-top: 5px; }
+.info dd { margin: 0; font-weight: 600; }
+.legend div { margin: 4px 0; white-space: nowrap; }
+.legend i { display: inline-block; width: 16px; height: 12px; margin-right: 6px; }
+#status { padding: 5px 12px; font-size: 12px; background: #edf5ee; }
+</style>
+</head>
+<body>
+<header>
+<div><h1>Peta Sebaran Petani dan Pertanian di Pulau Jawa</h1><small>Profil wilayah 2024 · Jumlah petani: ST2023</small></div>
+<label>Warna menurut:
+<select id="indikator">
+<option value="kepadatan">Kepadatan penduduk (jiwa/km²)</option>
+<option value="jumlah_petani">Jumlah petani (unit)</option>
+<option value="luas_panen_padi">Luas panen padi (ha)</option>
+<option value="populasi">Populasi (jiwa)</option>
+<option value="luas">Luas wilayah (km²)</option>
+</select></label>
+</header>
+<div id="status">Memuat data...</div>
+<div id="map"></div>
+<script>
+const map = L.map('map').setView([-7.1, 110.1], 7);
+const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'
+}).addTo(map);
+L.control.scale({imperial: false}).addTo(map);
+
+const base = "{% static 'json/' %}";
+const kodeProvinsi = ['31', '32', '33', '34', '35', '36'];
+const pilihan = document.getElementById('indikator');
+const fmt = new Intl.NumberFormat('id-ID', {maximumFractionDigits: 2});
+const warna = ['#edf8e9','#bae4b3','#74c476','#31a354','#006d2c'];
+let data = [];
+let batas = [];
+let layerProvinsi = L.featureGroup().addTo(map);
+let terpilih = null;
+
+const info = L.control({position: 'topright'});
+info.onAdd = function () {
+    this.el = L.DomUtil.create('div', 'info');
+    this.update(null);
+    L.DomEvent.disableClickPropagation(this.el);
+    return this.el;
+};
+info.update = function (d) {
+    if (!d) {
+        this.el.textContent = 'Klik provinsi untuk melihat statistik.';
+        return;
+    }
+    this.el.innerHTML = `<h3>${d.nama} (${d.kode})</h3><dl>
+        <dt>Tahun profil</dt><dd>${d.tahun}</dd>
+        <dt>Luas wilayah</dt><dd>${fmt.format(d.luas)} km²</dd>
+        <dt>Populasi</dt><dd>${fmt.format(d.populasi)} jiwa</dd>
+        <dt>Kepadatan penduduk</dt><dd>${fmt.format(d.kepadatan)} jiwa/km²</dd>
+        <dt>Jumlah petani (ST2023)</dt><dd>${fmt.format(d.jumlah_petani)} unit</dd>
+        <dt>Luas panen padi</dt><dd>${fmt.format(d.luas_panen_padi)} ha</dd>
+        </dl>`;
+};
+info.addTo(map);
+const legend = L.control({position: 'bottomright'});
+legend.onAdd = function () {
+    this.el = L.DomUtil.create('div', 'legend');
+    return this.el;
+};
+legend.update = function () {
+    const label = pilihan.options[pilihan.selectedIndex].text;
+    this.el.innerHTML = `<h4>${label}</h4>` + batas.map((x,i) =>
+        `<div><i style="background:${warna[i]}"></i>${i === 0 ? '0' : '> '+fmt.format(batas[i-1])} – ${fmt.format(x)}</div>`
+    ).join('');
+};
+legend.addTo(map);
+
+function hitungKelas() {
+    const maks = Math.max(...data.map(d => d[pilihan.value]));
+    const interval = Math.max(1, Math.ceil(maks / 5));
+    batas = warna.map((_,i) => interval * (i+1));
+}
+function warnaNilai(n) {
+    const idx = batas.findIndex(x => n <= x);
+    return warna[idx === -1 ? warna.length - 1 : idx];
+}
+function style(feature) {
+    const d = feature.properties.statistik;
+    return {color: '#ffffff', weight: 1.5, fillColor: warnaNilai(d[pilihan.value]), fillOpacity: 0.8};
+}
+function gantiIndikator() {
+    if (!data.length) return;
+    hitungKelas();
+    layerProvinsi.eachLayer(l => l.setStyle(style));
+    legend.update();
+    info.update(terpilih);
+}
+pilihan.addEventListener('change', gantiIndikator);
+
+async function bacaJSON(nama) {
+    const res = await fetch(base + nama);
+    if (!res.ok) throw new Error(nama + ': HTTP ' + res.status);
+    return res.json();
+}
+
+async function mulai() {
+    try {
+        data = (await bacaJSON('petani_jawa.json')).map(d => ({
+            ...d, kepadatan: d.populasi / d.luas
+        }));
+        hitungKelas();
+        const semua = await Promise.all(kodeProvinsi.map(async kode => {
+            const geo = await bacaJSON(kode + '.geojson');
+            const statistik = data.find(d => d.kode === kode);
+            if (!statistik) throw new Error('Statistik tidak ditemukan: ' + kode);
+            geo.features.forEach(f => {
+                f.properties = {...f.properties, statistik};
+            });
+            return geo;
+        }));
+        semua.forEach(geo => {
+            L.geoJSON(geo, {
+                style,
+                onEachFeature: (feature, layer) => {
+                    const d = feature.properties.statistik;
+                    layer.bindTooltip(d.nama);
+                    layer.on({
+                        mouseover: () => layer.setStyle({weight: 3, color: '#284c38'}),
+                        mouseout: () => layer.setStyle({weight: 1.5, color: '#ffffff'}),
+                        click: () => {
+                            terpilih = d;
+                            info.update(d);
+                        }
+                    });
+                }
+            }).addTo(layerProvinsi);
+        });
+        if (layerProvinsi.getBounds().isValid()) map.fitBounds(layerProvinsi.getBounds(), {padding: [20,20]});
+        legend.update();
+        document.getElementById('status').textContent =
+            '6 provinsi · Data: profil_petani_jawa.csv (lampiran praktikum)';
+    } catch (err) {
+        document.getElementById('status').textContent = 'Gagal memuat data: ' + err.message;
+        console.error(err);
+    }
+}
+mulai();
+</script>
+</body>
+</html>
